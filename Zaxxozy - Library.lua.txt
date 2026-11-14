@@ -1,0 +1,1260 @@
+--[[
+	Zaxxozy Library  v1.0
+	-----------------------------------------------------------
+	Library.new{ Version = "Classic" | "Glass" | "Neon" | "Light", ... }
+	Window:NewTab{ Title, Description, Icon }
+	Tab:NewSection{ Title, Position = "Auto" | "Left" | "Right" }
+	Section:NewToggle / NewButton / NewTextbox / NewKeybind /
+	        NewDropdown / NewSlider / NewLabel / NewTitle
+	Window:Notify{ Title, Content, Duration }
+]]
+
+local Players          = game:GetService("Players")
+local TweenService     = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer      = Players.LocalPlayer
+
+local Library = {}
+Library.Name = "Zaxxozy"
+Library.Logo = "rbxassetid://109331302158436"
+Library.Listening = 0
+
+------------------------------------------------------------------
+-- Helpers
+------------------------------------------------------------------
+local function Merge(data, default)
+	data = data or {}
+	for k, v in pairs(default) do
+		if data[k] == nil then data[k] = v end
+	end
+	return data
+end
+
+local function New(class, props, kids)
+	local o = Instance.new(class)
+	local parent
+	if o:IsA("GuiObject") and (props == nil or props.BorderSizePixel == nil) then o.BorderSizePixel = 0 end
+	for k, v in pairs(props or {}) do
+		if k == "Parent" then parent = v else o[k] = v end
+	end
+	for _, c in ipairs(kids or {}) do c.Parent = o end
+	if parent then o.Parent = parent end
+	return o
+end
+
+local function Tween(o, t, p, style, dir)
+	local tw = TweenService:Create(o, TweenInfo.new(t or 0.2, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), p)
+	tw:Play()
+	return tw
+end
+
+local function Corner(o, r) return New("UICorner", {CornerRadius = UDim.new(0, r), Parent = o}) end
+
+local function Stroke(o, color, thick, trans)
+	return New("UIStroke", {Color = color, Thickness = thick or 1, Transparency = trans or 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = o})
+end
+
+local function Pad(o, l, t, r, b)
+	return New("UIPadding", {PaddingLeft = UDim.new(0, l), PaddingTop = UDim.new(0, t), PaddingRight = UDim.new(0, r), PaddingBottom = UDim.new(0, b), Parent = o})
+end
+
+local function IconId(id)
+	if id == nil or id == "" then return "" end
+	if type(id) == "number" or tonumber(id) then return "rbxassetid://" .. tostring(id) end
+	return id
+end
+
+local function GetGuiParent()
+	local ok, hui = pcall(function() return gethui and gethui() end)
+	if ok and hui then return hui end
+	local ok2, core = pcall(function()
+		local probe = Instance.new("Folder")
+		probe.Parent = game:GetService("CoreGui")
+		probe:Destroy()
+		return game:GetService("CoreGui")
+	end)
+	if ok2 and core then return core end
+	return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local KeyShort = {
+	LeftControl = "LCtrl", RightControl = "RCtrl", LeftShift = "LShift", RightShift = "RShift",
+	LeftAlt = "LAlt", RightAlt = "RAlt", Return = "Enter", Backspace = "Bksp", Escape = "Esc",
+	Delete = "Del", Insert = "Ins", PageUp = "PgUp", PageDown = "PgDn", CapsLock = "Caps",
+	Zero = "0", One = "1", Two = "2", Three = "3", Four = "4", Five = "5", Six = "6", Seven = "7", Eight = "8", Nine = "9",
+}
+local function KeyName(k)
+	if not k then return "None" end
+	return KeyShort[k.Name] or k.Name
+end
+
+-- drag helper (works for mouse + touch). onClick fires only if not moved.
+local function MakeDraggable(handle, target, conns, onClick)
+	local dragging, startInput, startPos, moved = false, nil, nil, false
+	handle.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			moved = false
+			startInput = i.Position
+			startPos = target.Position
+			local c
+			c = i.Changed:Connect(function()
+				if i.UserInputState == Enum.UserInputState.End then
+					dragging = false
+					c:Disconnect()
+					if onClick and not moved then onClick() end
+				end
+			end)
+		end
+	end)
+	conns[#conns + 1] = UserInputService.InputChanged:Connect(function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			local d = i.Position - startInput
+			if d.Magnitude > 5 then moved = true end
+			if moved then
+				target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+			end
+		end
+	end)
+end
+
+------------------------------------------------------------------
+-- Versions (each one looks + behaves differently)
+------------------------------------------------------------------
+Library.Versions = {
+	-- sidebar, solid dark, rounded, blue
+	Classic = {
+		Background = Color3.fromRGB(14, 16, 22), BgTransparency = 0,
+		Sidebar = Color3.fromRGB(19, 22, 30), SidebarTransparency = 0,
+		Panel = Color3.fromRGB(22, 26, 36), PanelTransparency = 0,
+		Element = Color3.fromRGB(31, 35, 48), ElementTransparency = 0,
+		Hover = Color3.fromRGB(40, 45, 62), HoverTransparency = 0,
+		Stroke = Color3.fromRGB(50, 56, 78), StrokeTransparency = 0.2,
+		Text = Color3.fromRGB(236, 240, 255), SubText = Color3.fromRGB(142, 152, 180),
+		Accent = Color3.fromRGB(52, 152, 255), Accent2 = Color3.fromRGB(120, 92, 255),
+		Off = Color3.fromRGB(58, 64, 86),
+		WindowCorner = 16, ElementCorner = 10, Tabs = "Side", Shadow = true, MainStrokeThickness = 1.5,
+		Font = Enum.Font.GothamMedium, Bold = Enum.Font.GothamBold,
+		DefaultToggle = "Switch", DefaultButton = "Filled", DefaultTextbox = "Full",
+	},
+	-- translucent glass, very round, sidebar, cyan/purple
+	Glass = {
+		Background = Color3.fromRGB(18, 22, 44), BgTransparency = 0.22,
+		Sidebar = Color3.fromRGB(255, 255, 255), SidebarTransparency = 0.92,
+		Panel = Color3.fromRGB(255, 255, 255), PanelTransparency = 0.92,
+		Element = Color3.fromRGB(255, 255, 255), ElementTransparency = 0.88,
+		Hover = Color3.fromRGB(200, 220, 255), HoverTransparency = 0.8,
+		Stroke = Color3.fromRGB(255, 255, 255), StrokeTransparency = 0.78,
+		Text = Color3.fromRGB(255, 255, 255), SubText = Color3.fromRGB(190, 200, 230),
+		Accent = Color3.fromRGB(90, 200, 255), Accent2 = Color3.fromRGB(190, 110, 255),
+		Off = Color3.fromRGB(110, 122, 160),
+		WindowCorner = 24, ElementCorner = 14, Tabs = "Side", Shadow = false, MainStrokeThickness = 1.5,
+		Font = Enum.Font.GothamMedium, Bold = Enum.Font.GothamBold,
+		DefaultToggle = "Pill", DefaultButton = "Gradient", DefaultTextbox = "Underline",
+	},
+	-- black + neon, sharp corners, tabs on top, mono font
+	Neon = {
+		Background = Color3.fromRGB(6, 6, 10), BgTransparency = 0,
+		Sidebar = Color3.fromRGB(10, 10, 16), SidebarTransparency = 0,
+		Panel = Color3.fromRGB(10, 10, 16), PanelTransparency = 0,
+		Element = Color3.fromRGB(16, 16, 26), ElementTransparency = 0,
+		Hover = Color3.fromRGB(26, 26, 42), HoverTransparency = 0,
+		Stroke = Color3.fromRGB(0, 255, 170), StrokeTransparency = 0.6,
+		Text = Color3.fromRGB(225, 255, 245), SubText = Color3.fromRGB(120, 160, 150),
+		Accent = Color3.fromRGB(0, 255, 170), Accent2 = Color3.fromRGB(255, 0, 170),
+		Off = Color3.fromRGB(40, 40, 60),
+		WindowCorner = 6, ElementCorner = 4, Tabs = "Top", Shadow = true, MainStrokeThickness = 2,
+		Font = Enum.Font.RobotoMono, Bold = Enum.Font.RobotoMono,
+		DefaultToggle = "Checkbox", DefaultButton = "Outline", DefaultTextbox = "Box",
+	},
+	-- bright theme, tabs on top
+	Light = {
+		Background = Color3.fromRGB(242, 245, 250), BgTransparency = 0,
+		Sidebar = Color3.fromRGB(255, 255, 255), SidebarTransparency = 0,
+		Panel = Color3.fromRGB(255, 255, 255), PanelTransparency = 0,
+		Element = Color3.fromRGB(238, 242, 249), ElementTransparency = 0,
+		Hover = Color3.fromRGB(226, 232, 244), HoverTransparency = 0,
+		Stroke = Color3.fromRGB(205, 213, 230), StrokeTransparency = 0,
+		Text = Color3.fromRGB(28, 34, 52), SubText = Color3.fromRGB(108, 118, 142),
+		Accent = Color3.fromRGB(30, 120, 255), Accent2 = Color3.fromRGB(0, 190, 200),
+		Off = Color3.fromRGB(190, 198, 215),
+		WindowCorner = 14, ElementCorner = 10, Tabs = "Top", Shadow = true, MainStrokeThickness = 1.5,
+		Font = Enum.Font.GothamMedium, Bold = Enum.Font.GothamBold,
+		DefaultToggle = "Chip", DefaultButton = "Split", DefaultTextbox = "Box",
+	},
+}
+
+------------------------------------------------------------------
+-- Window
+------------------------------------------------------------------
+function Library.new(config)
+	config = Merge(config, {
+		Title = "Zaxxozy",
+		Description = "UI Library",
+		Logo = Library.Logo,
+		Version = "Classic",
+		Size = UDim2.fromOffset(720, 480), -- use offset
+		Scale = 1,                         -- 1 = full size (auto shrinks to fit the screen), >1 not past screen
+		Keybind = Enum.KeyCode.LeftControl,
+		Theme = {},
+		TitleFont = Enum.Font.FredokaOne,
+		OpenButton = true,
+	})
+
+	local T = {}
+	local base = Library.Versions[config.Version] or Library.Versions.Classic
+	for k, v in pairs(base) do T[k] = v end
+	for k, v in pairs(config.Theme) do T[k] = v end
+
+	local Window = {Tabs = {}, Theme = T}
+	local conns = {}
+	local function Connect(sig, fn)
+		local c = sig:Connect(fn)
+		conns[#conns + 1] = c
+		return c
+	end
+
+	local parent = GetGuiParent()
+	local old = parent:FindFirstChild("ZaxxozyUI")
+	if old then old:Destroy() end
+
+	local Gui = New("ScreenGui", {
+		Name = "ZaxxozyUI", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		DisplayOrder = 999, IgnoreGuiInset = true,
+	})
+	pcall(function() if syn and syn.protect_gui then syn.protect_gui(Gui) end end)
+	Gui.Parent = parent
+	Window.Gui = Gui
+
+	local W, H = config.Size.X.Offset, config.Size.Y.Offset
+
+	local Main = New("Frame", {
+		Name = "Main", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		Size = config.Size, BackgroundColor3 = T.Background, BackgroundTransparency = T.BgTransparency,
+		BorderSizePixel = 0, Parent = Gui,
+	})
+	Corner(Main, T.WindowCorner)
+	Stroke(Main, T.Stroke, T.MainStrokeThickness, T.StrokeTransparency)
+	local UIScaleObj = New("UIScale", {Parent = Main})
+	Window.Main = Main
+
+	if T.Shadow then
+		New("ImageLabel", {
+			Name = "Shadow", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(1, 60, 1, 60), ZIndex = 0,
+			Image = "rbxassetid://6014261993", ImageColor3 = Color3.new(0, 0, 0), ImageTransparency = 0.5,
+			ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(49, 49, 450, 450), Parent = Main,
+		})
+	end
+
+	---------------- show / hide / fit ----------------
+	local shown, maximized = true, false
+
+	local function viewport()
+		local cam = workspace.CurrentCamera
+		return cam and cam.ViewportSize or Vector2.new(1280, 720)
+	end
+
+	local function fitScale()
+		if maximized then return 1 end
+		local vp = viewport()
+		return math.max(0.3, math.min(vp.X * 0.94 / W, vp.Y * 0.9 / H, config.Scale))
+	end
+
+	local function applySize()
+		local vp = viewport()
+		if maximized then
+			Tween(Main, 0.35, {Size = UDim2.fromOffset(vp.X * 0.96, vp.Y * 0.94)})
+		else
+			Tween(Main, 0.35, {Size = config.Size})
+		end
+		if shown then Tween(UIScaleObj, 0.35, {Scale = fitScale()}) end
+	end
+
+	UIScaleObj.Scale = fitScale()
+	if workspace.CurrentCamera then
+		Connect(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), function()
+			if shown then applySize() end
+		end)
+	end
+
+	function Window:SetVisible(v)
+		shown = v and true or false
+		if shown then
+			Main.Visible = true
+			UIScaleObj.Scale = 0.01
+			Tween(UIScaleObj, 0.4, {Scale = fitScale()}, Enum.EasingStyle.Back)
+		else
+			local tw = Tween(UIScaleObj, 0.25, {Scale = 0.01}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+			tw.Completed:Once(function()
+				if not shown then Main.Visible = false end
+			end)
+		end
+	end
+
+	function Window:Toggle() Window:SetVisible(not shown) end
+
+	function Window:Destroy()
+		for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+		Gui:Destroy()
+	end
+
+	Connect(UserInputService.InputBegan, function(i, gp)
+		if gp or Library.Listening > 0 then return end
+		if i.KeyCode == config.Keybind then Window:Toggle() end
+	end)
+
+	---------------- header ----------------
+	local Header = New("Frame", {Name = "Header", Size = UDim2.new(1, 0, 0, 56), BackgroundTransparency = 1, Parent = Main})
+
+	local Logo = New("ImageLabel", {
+		Name = "Logo", BackgroundColor3 = T.Element, BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(14, 10), Size = UDim2.fromOffset(36, 36),
+		Image = IconId(config.Logo), ScaleType = Enum.ScaleType.Fit, Parent = Header,
+	})
+	Corner(Logo, 8)
+
+	-- blue stylised title (light-blue -> blue fill, dark-blue outline)
+	local Title = New("TextLabel", {
+		Name = "Title", BackgroundTransparency = 1, Position = UDim2.fromOffset(58, 3), Size = UDim2.new(0, 180, 0, 32),
+		Text = config.Title, Font = config.TitleFont, TextSize = 28, TextColor3 = Color3.new(1, 1, 1),
+		TextXAlignment = Enum.TextXAlignment.Left, Parent = Header,
+	})
+	New("UIGradient", {
+		Rotation = 90,
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(150, 225, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(40, 130, 255)),
+		}),
+		Parent = Title,
+	})
+	New("UIStroke", {Color = Color3.fromRGB(8, 40, 120), Thickness = 2.2, ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual, Parent = Title})
+
+	New("TextLabel", {
+		Name = "Description", BackgroundTransparency = 1, Position = UDim2.fromOffset(60, 34), Size = UDim2.new(0, 220, 0, 14),
+		Text = config.Description, Font = T.Font, TextSize = 12, TextColor3 = T.SubText,
+		TextXAlignment = Enum.TextXAlignment.Left, Parent = Header,
+	})
+
+	-- window buttons (yellow = hide, green = fit/maximize, red = close)
+	local function Dot(color, xFromRight, fn)
+		local b = New("TextButton", {
+			Text = "", AutoButtonColor = false, BackgroundColor3 = color, AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -xFromRight, 0.5, 0), Size = UDim2.fromOffset(18, 18), Parent = Header,
+		})
+		Corner(b, 9)
+		b.MouseEnter:Connect(function() Tween(b, 0.12, {Size = UDim2.fromOffset(22, 22)}) end)
+		b.MouseLeave:Connect(function() Tween(b, 0.12, {Size = UDim2.fromOffset(18, 18)}) end)
+		b.MouseButton1Click:Connect(fn)
+		return b
+	end
+	Dot(Color3.fromRGB(255, 95, 87), 16, function()
+		Tween(UIScaleObj, 0.3, {Scale = 0.01}, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+		task.delay(0.3, function() Window:Destroy() end)
+	end)
+	Dot(Color3.fromRGB(255, 189, 46), 46, function() Window:SetVisible(false) end)
+	Dot(Color3.fromRGB(40, 200, 64), 76, function()
+		maximized = not maximized
+		applySize()
+	end)
+
+	MakeDraggable(Header, Main, conns)
+
+	---------------- open button (for phone) ----------------
+	if config.OpenButton then
+		local Open = New("TextButton", {
+			Name = "OpenButton", Text = "", AutoButtonColor = false, BackgroundColor3 = T.Background,
+			Position = UDim2.new(0, 16, 0.5, -28), Size = UDim2.fromOffset(56, 56), Parent = Gui,
+		})
+		Corner(Open, 28)
+		local os = Stroke(Open, T.Accent, 2, 0)
+		New("ImageLabel", {
+			BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromScale(0.68, 0.68), Image = IconId(config.Logo), Parent = Open,
+		})
+		Open.MouseEnter:Connect(function() Tween(os, 0.2, {Thickness = 4}) end)
+		Open.MouseLeave:Connect(function() Tween(os, 0.2, {Thickness = 2}) end)
+		MakeDraggable(Open, Open, conns, function() Window:Toggle() end)
+	end
+
+	---------------- body ----------------
+	local side = (T.Tabs == "Side")
+	local Body = New("Frame", {Name = "Body", Position = UDim2.fromOffset(0, 56), Size = UDim2.new(1, 0, 1, -56), BackgroundTransparency = 1, Parent = Main})
+
+	local TabHolder, Pages
+	if side then
+		local Sidebar = New("Frame", {
+			Name = "Sidebar", Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0, 176, 1, -10),
+			BackgroundColor3 = T.Sidebar, BackgroundTransparency = T.SidebarTransparency, BorderSizePixel = 0, Parent = Body,
+		})
+		Corner(Sidebar, T.ElementCorner + 4)
+		Stroke(Sidebar, T.Stroke, 1, T.StrokeTransparency)
+		TabHolder = New("ScrollingFrame", {
+			Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -12), BackgroundTransparency = 1, BorderSizePixel = 0,
+			ScrollBarThickness = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = Sidebar,
+		})
+		New("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, Parent = TabHolder})
+		Pages = New("Frame", {
+			Name = "Pages", Position = UDim2.fromOffset(196, 0), Size = UDim2.new(1, -206, 1, -10),
+			BackgroundTransparency = 1, Parent = Body,
+		})
+	else
+		local TabBar = New("Frame", {
+			Name = "TabBar", Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -20, 0, 46),
+			BackgroundColor3 = T.Sidebar, BackgroundTransparency = T.SidebarTransparency, BorderSizePixel = 0, Parent = Body,
+		})
+		Corner(TabBar, T.ElementCorner + 2)
+		Stroke(TabBar, T.Stroke, 1, T.StrokeTransparency)
+		TabHolder = New("ScrollingFrame", {
+			Position = UDim2.fromOffset(6, 5), Size = UDim2.new(1, -12, 1, -10), BackgroundTransparency = 1, BorderSizePixel = 0,
+			ScrollBarThickness = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.X,
+			ScrollingDirection = Enum.ScrollingDirection.X, Parent = TabBar,
+		})
+		New("UIListLayout", {Padding = UDim.new(0, 6), FillDirection = Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder, Parent = TabHolder})
+		Pages = New("Frame", {
+			Name = "Pages", Position = UDim2.fromOffset(10, 56), Size = UDim2.new(1, -20, 1, -66),
+			BackgroundTransparency = 1, Parent = Body,
+		})
+	end
+
+	---------------- small element helpers ----------------
+	local function Txt(par, props)
+		local d = {
+			BackgroundTransparency = 1, Font = T.Font, TextSize = 15, TextColor3 = T.Text, Text = "",
+			TextXAlignment = Enum.TextXAlignment.Left, BorderSizePixel = 0,
+		}
+		for k, v in pairs(props) do d[k] = v end
+		d.Parent = par
+		return New("TextLabel", d)
+	end
+
+	local function Hover(trigger, target)
+		trigger.MouseEnter:Connect(function()
+			Tween(target, 0.15, {BackgroundColor3 = T.Hover, BackgroundTransparency = T.HoverTransparency})
+		end)
+		trigger.MouseLeave:Connect(function()
+			Tween(target, 0.15, {BackgroundColor3 = T.Element, BackgroundTransparency = T.ElementTransparency})
+		end)
+	end
+
+	local function Ripple(btn)
+		local r = New("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(0, 0),
+			BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.7, ZIndex = 5, Parent = btn,
+		})
+		Corner(r, 999)
+		local s = btn.AbsoluteSize.X / math.max(UIScaleObj.Scale, 0.01) * 1.3
+		Tween(r, 0.45, {Size = UDim2.fromOffset(s, s), BackgroundTransparency = 1})
+		task.delay(0.5, function() r:Destroy() end)
+	end
+
+	---------------- tabs ----------------
+	local activeTab
+	local function SelectTab(tab)
+		if activeTab == tab then return end
+		if activeTab then
+			activeTab.Page.Visible = false
+			activeTab._deselect()
+		end
+		activeTab = tab
+		tab.Page.Visible = true
+		tab._select()
+	end
+
+	function Window:SelectTab(i)
+		local t = Window.Tabs[i]
+		if t then SelectTab(t) end
+	end
+
+	function Window:NewTab(cfg)
+		cfg = Merge(cfg, {Title = "Tab", Description = "", Icon = "rbxassetid://7733964640"})
+		local Tab = {}
+		local order = #Window.Tabs + 1
+
+		local Btn = New("TextButton", {
+			Name = cfg.Title, Text = "", AutoButtonColor = false, BackgroundColor3 = T.Accent, BackgroundTransparency = 1,
+			LayoutOrder = order, Parent = TabHolder,
+		})
+		Corner(Btn, T.ElementCorner)
+
+		local IconL, NameL
+		if side then
+			Btn.Size = UDim2.new(1, 0, 0, 52)
+			IconL = New("ImageLabel", {
+				BackgroundTransparency = 1, Image = IconId(cfg.Icon), ImageColor3 = T.SubText,
+				Position = UDim2.new(0, 12, 0.5, -12), Size = UDim2.fromOffset(24, 24), Parent = Btn,
+			})
+			local hasDesc = cfg.Description ~= ""
+			NameL = Txt(Btn, {
+				Text = cfg.Title, Font = T.Bold, TextSize = 16, TextColor3 = T.SubText,
+				Position = UDim2.fromOffset(48, hasDesc and 8 or 0), Size = UDim2.new(1, -56, 0, hasDesc and 20 or 52),
+				TextTruncate = Enum.TextTruncate.AtEnd,
+			})
+			if hasDesc then
+				Txt(Btn, {
+					Text = cfg.Description, TextSize = 12, TextColor3 = T.SubText,
+					Position = UDim2.fromOffset(48, 27), Size = UDim2.new(1, -56, 0, 16), TextTruncate = Enum.TextTruncate.AtEnd,
+				})
+			end
+		else
+			Btn.Size = UDim2.new(0, 0, 1, 0)
+			Btn.AutomaticSize = Enum.AutomaticSize.X
+			New("UIListLayout", {
+				FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center,
+				Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = Btn,
+			})
+			Pad(Btn, 14, 0, 14, 0)
+			IconL = New("ImageLabel", {
+				BackgroundTransparency = 1, Image = IconId(cfg.Icon), ImageColor3 = T.SubText,
+				Size = UDim2.fromOffset(22, 22), LayoutOrder = 1, Parent = Btn,
+			})
+			NameL = Txt(Btn, {
+				Text = cfg.Title, Font = T.Bold, TextSize = 15, TextColor3 = T.SubText,
+				Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, LayoutOrder = 2,
+			})
+		end
+
+		local Page = New("ScrollingFrame", {
+			Name = cfg.Title, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
+			ScrollBarThickness = 4, ScrollBarImageColor3 = T.Accent, CanvasSize = UDim2.new(),
+			AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false, Parent = Pages,
+		})
+		Pad(Page, 0, 0, 8, 6)
+		local Cols = New("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = Page})
+		New("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder, Parent = Cols})
+
+		local function Column(o)
+			local c = New("Frame", {Size = UDim2.new(0.5, -5, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = o, Parent = Cols})
+			New("UIListLayout", {Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder, Parent = c})
+			return c
+		end
+		local Left, Right = Column(1), Column(2)
+		local nLeft, nRight = 0, 0
+
+		Tab.Page = Page
+		Tab._select = function()
+			Tween(Btn, 0.2, {BackgroundTransparency = 0.82})
+			Tween(IconL, 0.2, {ImageColor3 = T.Accent})
+			Tween(NameL, 0.2, {TextColor3 = T.Text})
+		end
+		Tab._deselect = function()
+			Tween(Btn, 0.2, {BackgroundTransparency = 1})
+			Tween(IconL, 0.2, {ImageColor3 = T.SubText})
+			Tween(NameL, 0.2, {TextColor3 = T.SubText})
+		end
+		Btn.MouseButton1Click:Connect(function() SelectTab(Tab) end)
+
+		Window.Tabs[order] = Tab
+
+		------------------------------------------------------------
+		-- Section
+		------------------------------------------------------------
+		function Tab:NewSection(c)
+			c = Merge(c, {Title = "Section", Position = "Auto", Icon = ""})
+			local Section = {}
+
+			local col
+			if c.Position == "Left" then
+				col = Left; nLeft = nLeft + 1
+			elseif c.Position == "Right" then
+				col = Right; nRight = nRight + 1
+			elseif nLeft <= nRight then
+				col = Left; nLeft = nLeft + 1
+			else
+				col = Right; nRight = nRight + 1
+			end
+
+			local Sec = New("Frame", {
+				Name = c.Title, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+				BackgroundColor3 = T.Panel, BackgroundTransparency = T.PanelTransparency, BorderSizePixel = 0, Parent = col,
+			})
+			Corner(Sec, T.ElementCorner + 4)
+			Stroke(Sec, T.Stroke, 1, T.StrokeTransparency)
+			Pad(Sec, 12, 12, 12, 12)
+			New("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = Sec})
+
+			local head = New("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = 0, Parent = Sec})
+			local hasIcon = c.Icon ~= ""
+			if hasIcon then
+				New("ImageLabel", {BackgroundTransparency = 1, Image = IconId(c.Icon), ImageColor3 = T.Accent, Position = UDim2.fromOffset(0, 3), Size = UDim2.fromOffset(20, 20), Parent = head})
+			else
+				local bar = New("Frame", {BackgroundColor3 = T.Accent, Position = UDim2.fromOffset(0, 5), Size = UDim2.fromOffset(4, 16), BorderSizePixel = 0, Parent = head})
+				Corner(bar, 2)
+				New("UIGradient", {Rotation = 90, Color = ColorSequence.new(T.Accent, T.Accent2), Parent = bar})
+			end
+			Txt(head, {
+				Text = c.Title, Font = T.Bold, TextSize = 17, Position = UDim2.fromOffset(hasIcon and 28 or 14, 0),
+				Size = UDim2.new(1, -30, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd,
+			})
+
+			local counter = 0
+			local function ord() counter = counter + 1; return counter end
+
+			local function Row(h)
+				local f = New("Frame", {
+					Size = UDim2.new(1, 0, 0, h), BackgroundColor3 = T.Element, BackgroundTransparency = T.ElementTransparency,
+					BorderSizePixel = 0, LayoutOrder = ord(), Parent = Sec,
+				})
+				Corner(f, T.ElementCorner)
+				local s = Stroke(f, T.Stroke, 1, T.StrokeTransparency)
+				return f, s
+			end
+
+			local function RowTitle(row, text, w)
+				return Txt(row, {
+					Text = text, Position = UDim2.fromOffset(14, 0), Size = w or UDim2.new(1, -90, 1, 0),
+					TextTruncate = Enum.TextTruncate.AtEnd,
+				})
+			end
+
+			----------------------------------------------------------
+			-- Title / Label
+			----------------------------------------------------------
+			function Section:NewTitle(o)
+				if type(o) == "string" then o = {Title = o} end
+				o = Merge(o, {Title = "Title"})
+				local l = Txt(Sec, {
+					Text = string.upper(o.Title), Font = T.Bold, TextSize = 12, TextColor3 = T.Accent,
+					Size = UDim2.new(1, 0, 0, 20), LayoutOrder = ord(),
+				})
+				local obj = {}
+				function obj:Set(t) l.Text = string.upper(t) end
+				return obj
+			end
+
+			function Section:NewLabel(o)
+				if type(o) == "string" then o = {Text = o} end
+				o = Merge(o, {Text = "Label"})
+				local l = Txt(Sec, {
+					Text = o.Text, TextSize = 14, TextColor3 = T.SubText, TextWrapped = true,
+					Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = ord(),
+				})
+				local obj = {}
+				function obj:Set(t) l.Text = t end
+				return obj
+			end
+
+			----------------------------------------------------------
+			-- Toggle  (Style: Switch | Checkbox | Pill | Dot | Chip)
+			----------------------------------------------------------
+			function Section:NewToggle(o)
+				o = Merge(o, {
+					Title = "Toggle", Default = false, Style = T.DefaultToggle,
+					OnColor = T.Accent, OffColor = T.Off, Callback = function() end,
+				})
+				local state = o.Default and true or false
+				local row, rowStroke = Row(44)
+				RowTitle(row, o.Title)
+				local hit = New("TextButton", {Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 4, Parent = row})
+				local update
+				local style = o.Style
+
+				if style == "Checkbox" then
+					local box = New("Frame", {AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(26, 26), BackgroundColor3 = T.Panel, BackgroundTransparency = T.PanelTransparency, Parent = row})
+					Corner(box, math.max(4, T.ElementCorner - 4))
+					local bs = Stroke(box, o.OffColor, 2, 0)
+					local fill = New("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(0, 0), BackgroundColor3 = o.OnColor, Parent = box})
+					Corner(fill, 4)
+					update = function(a)
+						local t = a and 0.2 or 0
+						Tween(fill, t, {Size = state and UDim2.fromOffset(16, 16) or UDim2.fromOffset(0, 0), BackgroundColor3 = o.OnColor})
+						Tween(bs, t, {Color = state and o.OnColor or o.OffColor})
+					end
+				elseif style == "Pill" then
+					local track = New("Frame", {AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(78, 28), BackgroundColor3 = o.OffColor, Parent = row})
+					Corner(track, 14)
+					local txt = Txt(track, {Text = "OFF", Font = T.Bold, TextSize = 12, TextColor3 = Color3.new(1, 1, 1), Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -20, 1, 0), TextXAlignment = Enum.TextXAlignment.Right})
+					local knob = New("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0), Size = UDim2.fromOffset(22, 22), BackgroundColor3 = Color3.new(1, 1, 1), Parent = track})
+					Corner(knob, 11)
+					update = function(a)
+						local t = a and 0.2 or 0
+						txt.Text = state and "ON" or "OFF"
+						txt.TextXAlignment = state and Enum.TextXAlignment.Left or Enum.TextXAlignment.Right
+						Tween(track, t, {BackgroundColor3 = state and o.OnColor or o.OffColor})
+						Tween(knob, t, {Position = state and UDim2.new(1, -25, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)})
+					end
+				elseif style == "Dot" then
+					local ring = New("Frame", {AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(26, 26), BackgroundTransparency = 1, Parent = row})
+					Corner(ring, 13)
+					local rs = Stroke(ring, o.OffColor, 2, 0)
+					local dot = New("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(0, 0), BackgroundColor3 = o.OnColor, Parent = ring})
+					Corner(dot, 8)
+					update = function(a)
+						local t = a and 0.2 or 0
+						Tween(dot, t, {Size = state and UDim2.fromOffset(14, 14) or UDim2.fromOffset(0, 0), BackgroundColor3 = o.OnColor})
+						Tween(rs, t, {Color = state and o.OnColor or o.OffColor})
+					end
+				elseif style == "Chip" then
+					local chip = New("Frame", {AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(52, 24), BackgroundColor3 = o.OffColor, Parent = row})
+					Corner(chip, 12)
+					local txt = Txt(chip, {Text = "OFF", Font = T.Bold, TextSize = 12, TextColor3 = Color3.new(1, 1, 1), Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center})
+					update = function(a)
+						local t = a and 0.2 or 0
+						txt.Text = state and "ON" or "OFF"
+						Tween(chip, t, {BackgroundColor3 = state and o.OnColor or o.OffColor})
+						Tween(row, t, {BackgroundColor3 = state and o.OnColor:Lerp(T.Element, 0.82) or T.Element})
+						Tween(rowStroke, t, {Color = state and o.OnColor or T.Stroke})
+					end
+				else -- Switch (default)
+					local track = New("Frame", {AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(50, 26), BackgroundColor3 = o.OffColor, Parent = row})
+					Corner(track, 13)
+					local knob = New("Frame", {AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0), Size = UDim2.fromOffset(20, 20), BackgroundColor3 = Color3.new(1, 1, 1), Parent = track})
+					Corner(knob, 10)
+					update = function(a)
+						local t = a and 0.2 or 0
+						Tween(track, t, {BackgroundColor3 = state and o.OnColor or o.OffColor})
+						Tween(knob, t, {Position = state and UDim2.new(1, -23, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)})
+					end
+				end
+
+				if style ~= "Chip" then Hover(hit, row) end
+
+				local obj = {}
+				function obj:Set(v, silent)
+					state = v and true or false
+					update(true)
+					if not silent then task.spawn(o.Callback, state) end
+				end
+				function obj:Get() return state end
+				function obj:SetColors(on, off)
+					o.OnColor = on or o.OnColor
+					o.OffColor = off or o.OffColor
+					update(true)
+				end
+				hit.MouseButton1Click:Connect(function() obj:Set(not state) end)
+				update(false)
+				return obj
+			end
+
+			----------------------------------------------------------
+			-- Button  (Style: Filled | Outline | Gradient | Ghost | Split)
+			----------------------------------------------------------
+			function Section:NewButton(o)
+				o = Merge(o, {Title = "Button", Style = T.DefaultButton, Color = T.Accent, Callback = function() end})
+				local style = o.Style
+				local b = New("TextButton", {
+					Text = "", AutoButtonColor = false, ClipsDescendants = true, Size = UDim2.new(1, 0, 0, 44),
+					BackgroundColor3 = o.Color, LayoutOrder = ord(), Parent = Sec,
+				})
+				Corner(b, T.ElementCorner)
+				local label = Txt(b, {Text = o.Title, Font = T.Bold, TextSize = 16, TextColor3 = Color3.new(1, 1, 1), Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center})
+				local enter, leave
+
+				if style == "Outline" then
+					b.BackgroundTransparency = 1
+					local s = Stroke(b, o.Color, 2, 0)
+					label.TextColor3 = o.Color
+					enter = function() Tween(b, 0.15, {BackgroundTransparency = 0.82}) end
+					leave = function() Tween(b, 0.15, {BackgroundTransparency = 1}) end
+				elseif style == "Gradient" then
+					b.BackgroundColor3 = Color3.new(1, 1, 1)
+					local g = New("UIGradient", {Color = ColorSequence.new(o.Color, T.Accent2), Parent = b})
+					enter = function() Tween(g, 0.3, {Rotation = 40}) end
+					leave = function() Tween(g, 0.3, {Rotation = 0}) end
+				elseif style == "Ghost" then
+					b.BackgroundColor3 = T.Element
+					b.BackgroundTransparency = T.ElementTransparency
+					label.TextColor3 = o.Color
+					enter = function() Tween(b, 0.15, {BackgroundColor3 = T.Hover, BackgroundTransparency = T.HoverTransparency}) end
+					leave = function() Tween(b, 0.15, {BackgroundColor3 = T.Element, BackgroundTransparency = T.ElementTransparency}) end
+				elseif style == "Split" then
+					b.BackgroundColor3 = T.Element
+					b.BackgroundTransparency = T.ElementTransparency
+					Stroke(b, T.Stroke, 1, T.StrokeTransparency)
+					label.TextColor3 = T.Text
+					label.TextXAlignment = Enum.TextXAlignment.Left
+					label.Position = UDim2.fromOffset(14, 0)
+					label.Size = UDim2.new(1, -70, 1, 0)
+					local box = New("Frame", {AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -7, 0.5, 0), Size = UDim2.fromOffset(34, 30), BackgroundColor3 = o.Color, Parent = b})
+					Corner(box, math.max(4, T.ElementCorner - 3))
+					local arrow = Txt(box, {Text = ">", Font = T.Bold, TextSize = 18, TextColor3 = Color3.new(1, 1, 1), Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center})
+					enter = function()
+						Tween(b, 0.15, {BackgroundColor3 = T.Hover, BackgroundTransparency = T.HoverTransparency})
+						Tween(arrow, 0.15, {Position = UDim2.fromOffset(3, 0)})
+					end
+					leave = function()
+						Tween(b, 0.15, {BackgroundColor3 = T.Element, BackgroundTransparency = T.ElementTransparency})
+						Tween(arrow, 0.15, {Position = UDim2.fromOffset(0, 0)})
+					end
+				else -- Filled
+					enter = function() Tween(b, 0.15, {BackgroundColor3 = o.Color:Lerp(Color3.new(1, 1, 1), 0.18)}) end
+					leave = function() Tween(b, 0.15, {BackgroundColor3 = o.Color}) end
+				end
+
+				b.MouseEnter:Connect(enter)
+				b.MouseLeave:Connect(leave)
+
+				local obj = {}
+				function obj:Fire() task.spawn(o.Callback) end
+				function obj:SetTitle(t) label.Text = t end
+				b.MouseButton1Click:Connect(function()
+					Ripple(b)
+					obj:Fire()
+				end)
+				return obj
+			end
+
+			----------------------------------------------------------
+			-- Textbox  (Style: Full | Box | Underline)
+			----------------------------------------------------------
+			function Section:NewTextbox(o)
+				o = Merge(o, {
+					Title = "Textbox", Default = "", Placeholder = "Type here...", Style = T.DefaultTextbox,
+					Numeric = false, ClearOnFocus = false, MaxLength = 0, Callback = function() end,
+				})
+				local full = (o.Style == "Full")
+				local row = Row(full and 74 or 48)
+				Txt(row, {
+					Text = o.Title, Position = UDim2.fromOffset(14, full and 8 or 0),
+					Size = full and UDim2.new(1, -28, 0, 20) or UDim2.new(0.38, -14, 1, 0),
+					TextSize = full and 14 or 15, TextColor3 = full and T.SubText or T.Text, TextTruncate = Enum.TextTruncate.AtEnd,
+				})
+
+				local holder = New("Frame", {Parent = row})
+				local line
+				if full then
+					holder.Position = UDim2.fromOffset(12, 36)
+					holder.Size = UDim2.new(1, -24, 0, 30)
+				else
+					holder.Position = UDim2.new(0.38, 0, 0.5, -15)
+					holder.Size = UDim2.new(0.62, -12, 0, 30)
+				end
+				local hs
+				if o.Style == "Underline" then
+					holder.BackgroundTransparency = 1
+					line = New("Frame", {AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = T.Off, BorderSizePixel = 0, Parent = holder})
+				else
+					holder.BackgroundColor3 = T.Panel
+					holder.BackgroundTransparency = T.PanelTransparency
+					Corner(holder, math.max(4, T.ElementCorner - 3))
+					hs = Stroke(holder, T.Stroke, 1, T.StrokeTransparency)
+				end
+
+				local box = New("TextBox", {
+					BackgroundTransparency = 1, Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0),
+					Text = tostring(o.Default), PlaceholderText = o.Placeholder, PlaceholderColor3 = T.SubText,
+					ClearTextOnFocus = o.ClearOnFocus, Font = T.Font, TextSize = 14, TextColor3 = T.Text,
+					TextXAlignment = Enum.TextXAlignment.Left, ClipsDescendants = true, Parent = holder,
+				})
+				box.Focused:Connect(function()
+					if hs then Tween(hs, 0.15, {Color = T.Accent, Transparency = 0}) end
+					if line then Tween(line, 0.15, {BackgroundColor3 = T.Accent}) end
+				end)
+				box.FocusLost:Connect(function(enter)
+					if hs then Tween(hs, 0.15, {Color = T.Stroke, Transparency = T.StrokeTransparency}) end
+					if line then Tween(line, 0.15, {BackgroundColor3 = T.Off}) end
+					task.spawn(o.Callback, box.Text, enter)
+				end)
+				box:GetPropertyChangedSignal("Text"):Connect(function()
+					if o.Numeric then
+						local t = box.Text:gsub("[^%d%.%-]", "")
+						if t ~= box.Text then box.Text = t end
+					end
+					if o.MaxLength > 0 and #box.Text > o.MaxLength then
+						box.Text = box.Text:sub(1, o.MaxLength)
+					end
+				end)
+
+				local obj = {}
+				function obj:Set(t) box.Text = tostring(t) end
+				function obj:Get() return box.Text end
+				return obj
+			end
+
+			----------------------------------------------------------
+			-- Keybind  (Mode: Press | Toggle | Hold)
+			----------------------------------------------------------
+			function Section:NewKeybind(o)
+				o = Merge(o, {
+					Title = "Keybind", Default = Enum.KeyCode.E, Mode = "Press",
+					Callback = function() end, Changed = function() end,
+				})
+				local key = o.Default
+				local listening = false
+				local toggled = false
+
+				local row = Row(50)
+				RowTitle(row, o.Title, UDim2.new(1, -150, 1, 0))
+
+				local cap = New("TextButton", {
+					Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0),
+					Size = UDim2.fromOffset(0, 34), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = T.Panel,
+					BackgroundTransparency = T.PanelTransparency, Parent = row,
+				})
+				Corner(cap, math.max(6, T.ElementCorner - 2))
+				New("UISizeConstraint", {MinSize = Vector2.new(84, 34), Parent = cap})
+				Pad(cap, 14, 0, 14, 0)
+				local cs = Stroke(cap, T.Accent, 2, 0)
+				local capText = Txt(cap, {
+					Text = KeyName(key), Font = T.Bold, TextSize = 16, TextColor3 = T.Accent,
+					Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, TextXAlignment = Enum.TextXAlignment.Center,
+				})
+				-- keycap shine
+				New("UIGradient", {
+					Rotation = 90,
+					Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(200, 200, 200)),
+					Transparency = NumberSequence.new(0.85, 0.95), Parent = cap,
+				})
+
+				local pulse
+				local function setListening(v)
+					listening = v
+					if v then
+						Library.Listening = Library.Listening + 1
+						capText.Text = "Press a key..."
+						pulse = TweenService:Create(cs, TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {Transparency = 0.75})
+						pulse:Play()
+					else
+						Library.Listening = math.max(0, Library.Listening - 1)
+						if pulse then pulse:Cancel() end
+						cs.Transparency = 0
+						capText.Text = KeyName(key)
+					end
+				end
+
+				cap.MouseButton1Click:Connect(function() setListening(not listening) end)
+				Hover(cap, row)
+
+				Connect(UserInputService.InputBegan, function(i, gp)
+					if listening then
+						if i.UserInputType == Enum.UserInputType.Keyboard then
+							if i.KeyCode == Enum.KeyCode.Escape or i.KeyCode == Enum.KeyCode.Backspace then
+								key = nil
+							else
+								key = i.KeyCode
+							end
+							setListening(false)
+							task.spawn(o.Changed, key)
+						end
+						return
+					end
+					if gp or not key then return end
+					if i.KeyCode == key then
+						if o.Mode == "Hold" then
+							task.spawn(o.Callback, true)
+						elseif o.Mode == "Toggle" then
+							toggled = not toggled
+							task.spawn(o.Callback, toggled)
+						else
+							task.spawn(o.Callback, key)
+						end
+						Tween(cap, 0.08, {Size = UDim2.fromOffset(cap.AbsoluteSize.X / math.max(UIScaleObj.Scale, 0.01), 30)})
+						task.delay(0.1, function() Tween(cap, 0.12, {Size = UDim2.fromOffset(0, 34)}) end)
+					end
+				end)
+				Connect(UserInputService.InputEnded, function(i)
+					if o.Mode == "Hold" and key and i.KeyCode == key then task.spawn(o.Callback, false) end
+				end)
+
+				local obj = {}
+				function obj:Set(k)
+					key = k
+					capText.Text = KeyName(key)
+					task.spawn(o.Changed, key)
+				end
+				function obj:Get() return key end
+				return obj
+			end
+
+			----------------------------------------------------------
+			-- Slider
+			----------------------------------------------------------
+			function Section:NewSlider(o)
+				o = Merge(o, {Title = "Slider", Min = 0, Max = 100, Default = 50, Increment = 1, Suffix = "", Callback = function() end})
+				local dec, inc = 0, o.Increment
+				while inc ~= math.floor(inc) and dec < 4 do
+					inc = inc * 10
+					dec = dec + 1
+				end
+
+				local row = Row(62)
+				Txt(row, {Text = o.Title, Position = UDim2.fromOffset(14, 8), Size = UDim2.new(1, -110, 0, 22), TextTruncate = Enum.TextTruncate.AtEnd})
+				local valL = Txt(row, {
+					Font = T.Bold, TextColor3 = T.Accent, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 8),
+					Size = UDim2.fromOffset(90, 22), TextXAlignment = Enum.TextXAlignment.Right,
+				})
+				local track = New("Frame", {Position = UDim2.fromOffset(14, 42), Size = UDim2.new(1, -28, 0, 8), BackgroundColor3 = T.Off, BorderSizePixel = 0, Parent = row})
+				Corner(track, 4)
+				local fill = New("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Parent = track})
+				Corner(fill, 4)
+				New("UIGradient", {Color = ColorSequence.new(T.Accent, T.Accent2), Parent = fill})
+				local knob = New("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.fromOffset(18, 18), BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 2, Parent = track})
+				Corner(knob, 9)
+				Stroke(knob, T.Accent, 2, 0)
+				local hit = New("TextButton", {Text = "", BackgroundTransparency = 1, Position = UDim2.fromOffset(8, 30), Size = UDim2.new(1, -16, 0, 32), ZIndex = 3, Parent = row})
+
+				local value
+				local function setValue(v, silent)
+					v = math.clamp(math.floor(v / o.Increment + 0.5) * o.Increment, o.Min, o.Max)
+					v = tonumber(string.format("%." .. dec .. "f", v))
+					local a = (v - o.Min) / (o.Max - o.Min)
+					fill.Size = UDim2.fromScale(a, 1)
+					knob.Position = UDim2.new(a, 0, 0.5, 0)
+					valL.Text = tostring(v) .. o.Suffix
+					if v ~= value then
+						value = v
+						if not silent then task.spawn(o.Callback, v) end
+					end
+				end
+				local function fromX(x)
+					setValue(o.Min + (o.Max - o.Min) * math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1))
+				end
+
+				local dragging = false
+				hit.InputBegan:Connect(function(i)
+					if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+						dragging = true
+						Page.ScrollingEnabled = false
+						Tween(knob, 0.12, {Size = UDim2.fromOffset(23, 23)})
+						fromX(i.Position.X)
+						local c
+						c = i.Changed:Connect(function()
+							if i.UserInputState == Enum.UserInputState.End then
+								dragging = false
+								Page.ScrollingEnabled = true
+								Tween(knob, 0.12, {Size = UDim2.fromOffset(18, 18)})
+								c:Disconnect()
+							end
+						end)
+					end
+				end)
+				Connect(UserInputService.InputChanged, function(i)
+					if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+						fromX(i.Position.X)
+					end
+				end)
+
+				setValue(o.Default, true)
+				local obj = {}
+				function obj:Set(v) setValue(v) end
+				function obj:Get() return value end
+				return obj
+			end
+
+			----------------------------------------------------------
+			-- Dropdown (opens inline, has search, supports Multi)
+			----------------------------------------------------------
+			function Section:NewDropdown(o)
+				o = Merge(o, {Title = "Dropdown", Data = {"One", "Two", "Three"}, Default = nil, Multi = false, Callback = function() end})
+				local useSearch = o.Search
+				if useSearch == nil then useSearch = #o.Data > 6 end
+
+				local selected
+				if o.Multi then
+					selected = {}
+					if type(o.Default) == "table" then
+						for _, v in ipairs(o.Default) do selected[v] = true end
+					end
+				else
+					selected = o.Default
+				end
+
+				local box = New("Frame", {
+					Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = T.Element,
+					BackgroundTransparency = T.ElementTransparency, BorderSizePixel = 0, ClipsDescendants = true,
+					LayoutOrder = ord(), Parent = Sec,
+				})
+				Corner(box, T.ElementCorner)
+				local bs = Stroke(box, T.Stroke, 1, T.StrokeTransparency)
+				New("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Parent = box})
+
+				local head = New("TextButton", {Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 58), LayoutOrder = 1, Parent = box})
+				Txt(head, {Text = o.Title, TextSize = 13, TextColor3 = T.SubText, Position = UDim2.fromOffset(14, 8), Size = UDim2.new(1, -50, 0, 18), TextTruncate = Enum.TextTruncate.AtEnd})
+				local valueL = Txt(head, {Font = T.Bold, TextSize = 16, Position = UDim2.fromOffset(14, 28), Size = UDim2.new(1, -50, 0, 22), TextTruncate = Enum.TextTruncate.AtEnd})
+				local arrow = Txt(head, {
+					Text = "v", Font = T.Bold, TextSize = 16, TextColor3 = T.Accent, AnchorPoint = Vector2.new(1, 0.5),
+					Position = UDim2.new(1, -14, 0.5, 0), Size = UDim2.fromOffset(20, 20), TextXAlignment = Enum.TextXAlignment.Center,
+				})
+				Hover(head, box)
+
+				local holder = New("Frame", {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), ClipsDescendants = true, LayoutOrder = 2, Parent = box})
+				local top = useSearch and 44 or 6
+				local searchBox
+				if useSearch then
+					local sf = New("Frame", {Position = UDim2.fromOffset(10, 2), Size = UDim2.new(1, -20, 0, 32), BackgroundColor3 = T.Panel, BackgroundTransparency = T.PanelTransparency, Parent = holder})
+					Corner(sf, math.max(4, T.ElementCorner - 3))
+					local ss = Stroke(sf, T.Stroke, 1, T.StrokeTransparency)
+					searchBox = New("TextBox", {
+						BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -20, 1, 0), Text = "",
+						PlaceholderText = "Search...", PlaceholderColor3 = T.SubText, ClearTextOnFocus = false, Font = T.Font,
+						TextSize = 14, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left, Parent = sf,
+					})
+					searchBox.Focused:Connect(function() Tween(ss, 0.15, {Color = T.Accent, Transparency = 0}) end)
+					searchBox.FocusLost:Connect(function() Tween(ss, 0.15, {Color = T.Stroke, Transparency = T.StrokeTransparency}) end)
+				end
+				local scroller = New("ScrollingFrame", {
+					Position = UDim2.fromOffset(0, top), Size = UDim2.new(1, 0, 1, -top - 4), BackgroundTransparency = 1,
+					BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = T.Accent, CanvasSize = UDim2.new(),
+					AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = holder,
+				})
+				Pad(scroller, 8, 0, 8, 0)
+				New("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = scroller})
+
+				local items = {}
+				local open = false
+
+				local function isOn(v)
+					if o.Multi then return selected[v] == true end
+					return selected == v
+				end
+				local function valueText()
+					if o.Multi then
+						local t = {}
+						for _, v in ipairs(o.Data) do
+							if selected[v] then t[#t + 1] = tostring(v) end
+						end
+						return #t > 0 and table.concat(t, ", ") or "None"
+					end
+					return selected ~= nil and tostring(selected) or "Select..."
+				end
+				local function paint()
+					for _, it in ipairs(items) do
+						local on = isOn(it.value)
+						Tween(it.bg, 0.15, {BackgroundTransparency = on and 0.85 or 1})
+						Tween(it.label, 0.15, {TextColor3 = on and T.Accent or T.Text})
+						it.bar.Visible = on
+					end
+					valueL.Text = valueText()
+				end
+				local function result()
+					if not o.Multi then return selected end
+					local t = {}
+					for _, v in ipairs(o.Data) do
+						if selected[v] then t[#t + 1] = v end
+					end
+					return t
+				end
+				local function resize(n)
+					local h = top + math.min(math.max(n, 1) * 34, 170) + 6
+					Tween(holder, 0.25, {Size = UDim2.new(1, 0, 0, h)})
+				end
+				local function setOpen(v)
+					open = v
+					Tween(arrow, 0.2, {Rotation = v and 180 or 0})
+					Tween(bs, 0.2, {Color = v and T.Accent or T.Stroke, Transparency = v and 0 or T.StrokeTransparency})
+					if v then
+						if searchBox then searchBox.Text = "" end
+						resize(#items)
+					else
+						Tween(holder, 0.2, {Size = UDim2.new(1, 0, 0, 0)})
+					end
+				end
+
+				local function pick(v)
+					if o.Multi then
+						selected[v] = not selected[v] or nil
+						paint()
+						task.spawn(o.Callback, result())
+					else
+						selected = v
+						paint()
+						task.spawn(o.Callback, v)
+						setOpen(false)
+					end
+				end
+
+				local function build(filter)
+					for _, c in ipairs(scroller:GetChildren()) do
+						if c:IsA("TextButton") then c:Destroy() end
+					end
+					items = {}
+					filter = string.lower(filter or "")
+					for idx, v in ipairs(o.Data) do
+						local s = tostring(v)
+						if filter == "" or string.find(string.lower(s), filter, 1, true) then
+							local b = New("TextButton", {
+								Text = "", AutoButtonColor = false, BackgroundColor3 = T.Accent, BackgroundTransparency = 1,
+								Size = UDim2.new(1, 0, 0, 32), LayoutOrder = idx, Parent = scroller,
+							})
+							Corner(b, math.max(4, T.ElementCorner - 3))
+							local bar = New("Frame", {Size = UDim2.fromOffset(3, 16), Position = UDim2.new(0, 4, 0.5, -8), BackgroundColor3 = T.Accent, BorderSizePixel = 0, Visible = false, Parent = b})
+							Corner(bar, 2)
+							local l = Txt(b, {Text = s, TextSize = 14, Position = UDim2.fromOffset(14, 0), Size = UDim2.new(1, -24, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd})
+							local item = {value = v, bg = b, label = l, bar = bar}
+							items[#items + 1] = item
+							b.MouseEnter:Connect(function()
+								if not isOn(v) then Tween(b, 0.12, {BackgroundTransparency = 0.93}) end
+							end)
+							b.MouseLeave:Connect(function()
+								if not isOn(v) then Tween(b, 0.12, {BackgroundTransparency = 1}) end
+							end)
+							b.MouseButton1Click:Connect(function() pick(v) end)
+						end
+					end
+					paint()
+					if open then resize(#items) end
+				end
+
+				if searchBox then
+					searchBox:GetPropertyChangedSignal("Text"):Connect(function() build(searchBox.Text) end)
+				end
+				head.MouseButton1Click:Connect(function() setOpen(not open) end)
+				build("")
+
+				local obj = {}
+				function obj:Get() return result() end
+				function obj:Set(v, silent)
+					if o.Multi then
+						selected = {}
+						if type(v) == "table" then
+							for _, x in ipairs(v) do selected[x] = true end
+						end
+					else
+						selected = v
+					end
+					paint()
+					if not silent then task.spawn(o.Callback, result()) end
+				end
+				function obj:Refresh(newData, keep)
+					o.Data = newData or o.Data
+					if not keep then selected = o.Multi and {} or nil end
+					build(searchBox and searchBox.Text or "")
+				end
+				function obj:Open() setOpen(true) end
+				function obj:Close() setOpen(false) end
+				return obj
+			end
+
+			return Section
+		end
+
+		if #Window.Tabs == 1 then SelectTab(Tab) end
+		return Tab
+	end
+
+	---------------- notifications ----------------
+	local NotifyHolder = New("Frame", {
+		Name = "Notifications", BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.new(1, -16, 1, -16), Size = UDim2.new(0, 300, 1, -32), Parent = Gui,
+	})
+	New("UIListLayout", {
+		SortOrder = Enum.SortOrder.LayoutOrder, VerticalAlignment = Enum.VerticalAlignment.Bottom,
+		HorizontalAlignment = Enum.HorizontalAlignment.Right, Padding = UDim.new(0, 8), Parent = NotifyHolder,
+	})
+
+	function Window:Notify(n)
+		n = Merge(n, {Title = Library.Name, Content = "", Duration = 4})
+		local card = New("CanvasGroup", {
+			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = T.Background,
+			BackgroundTransparency = 0, GroupTransparency = 1, Parent = NotifyHolder,
+		})
+		Corner(card, T.ElementCorner + 2)
+		Stroke(card, T.Accent, 1.5, 0)
+		local inner = New("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = card})
+		Pad(inner, 14, 12, 14, 12)
+		New("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = inner})
+		Txt(inner, {Text = n.Title, Font = T.Bold, TextSize = 16, TextColor3 = T.Accent, Size = UDim2.new(1, 0, 0, 20), LayoutOrder = 1})
+		Txt(inner, {Text = n.Content, TextSize = 14, TextColor3 = T.Text, TextWrapped = true, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2})
+		Tween(card, 0.3, {GroupTransparency = 0})
+		task.delay(n.Duration, function()
+			Tween(card, 0.3, {GroupTransparency = 1})
+			task.wait(0.35)
+			card:Destroy()
+		end)
+	end
+
+	Library.Windows[#Library.Windows + 1] = Window
+	return Window
+end
+
+return Library
